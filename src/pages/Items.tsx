@@ -1,0 +1,161 @@
+import { useEffect, useState } from "react";
+import { useOrganization } from "@/hooks/useOrganization";
+import { productsService, type ProductRecord } from "@/services/productsService";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { formatINR } from "@/lib/utils";
+import { toast } from "sonner";
+import { PackagePlus, Sparkles } from "lucide-react";
+
+export default function Items() {
+  const { orgId } = useOrganization();
+  const [products, setProducts] = useState<ProductRecord[]>([]);
+  const [open, setOpen] = useState(false);
+  const [name, setName] = useState("");
+  const [sku, setSku] = useState("");
+  const [hsn, setHsn] = useState("76169990");
+  const [sellingPrice, setSellingPrice] = useState(0);
+  const [purchasePrice, setPurchasePrice] = useState(0);
+  const [stockQty, setStockQty] = useState(10);
+
+  const load = () => {
+    if (!orgId) return;
+    productsService.list(orgId).then(setProducts).catch(() => {});
+  };
+
+  useEffect(() => {
+    load();
+    window.addEventListener("himgiri_stock_updated", load);
+    return () => window.removeEventListener("himgiri_stock_updated", load);
+  }, [orgId]);
+
+  const handleAdd = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!orgId || !name.trim()) return;
+    await productsService.create(orgId, {
+      name,
+      sku,
+      hsn_code: hsn,
+      selling_price: sellingPrice,
+      purchase_price: purchasePrice,
+      stock_quantity: stockQty,
+    });
+    toast.success("Ladder SKU added to catalog");
+    setOpen(false);
+    setName("");
+    setSku("");
+    load();
+  };
+
+  const handleSeed = async () => {
+    if (!orgId) return;
+    const count = await productsService.seedHimgiriCatalog(orgId);
+    toast.success(`Seeded ${count} Himgiri Ladder SKUs`);
+    load();
+  };
+
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-xl font-black">Himgiri Ladder Catalog &amp; Stock</h1>
+          <p className="text-xs text-muted-foreground">
+            Manage Iron &amp; Aluminium step ladder SKUs, HSN codes, GST rates &amp; live stock.
+          </p>
+        </div>
+        <div className="flex gap-2">
+          {products.length === 0 && (
+            <Button variant="outline" size="sm" onClick={handleSeed}>
+              <Sparkles className="w-3.5 h-3.5 text-primary" />
+              Load Himgiri Starters
+            </Button>
+          )}
+          <Button size="sm" onClick={() => setOpen(true)}>
+            <PackagePlus className="w-3.5 h-3.5" />
+            Add Item
+          </Button>
+        </div>
+      </div>
+
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-sm">Catalog ({products.length} Items)</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs text-left">
+              <thead className="bg-muted/50 text-[11px] uppercase text-muted-foreground border-b border-border">
+                <tr>
+                  <th className="px-3 py-2.5">Name</th>
+                  <th className="px-3 py-2.5">SKU</th>
+                  <th className="px-3 py-2.5">HSN</th>
+                  <th className="px-3 py-2.5 text-right">Purchase</th>
+                  <th className="px-3 py-2.5 text-right">Selling</th>
+                  <th className="px-3 py-2.5 text-right">GST %</th>
+                  <th className="px-3 py-2.5 text-right">Stock</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border">
+                {products.map((p) => (
+                  <tr key={p.id}>
+                    <td className="px-3 py-2.5 font-bold">{p.name}</td>
+                    <td className="px-3 py-2.5 font-mono text-muted-foreground">{p.sku}</td>
+                    <td className="px-3 py-2.5 font-mono">{p.hsn_code}</td>
+                    <td className="px-3 py-2.5 text-right font-mono">{formatINR(p.purchase_price)}</td>
+                    <td className="px-3 py-2.5 text-right font-mono font-bold">{formatINR(p.selling_price)}</td>
+                    <td className="px-3 py-2.5 text-right font-mono">{p.gst_rate}%</td>
+                    <td className="px-3 py-2.5 text-right font-mono font-bold">
+                      {p.stock_quantity} {p.unit}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </CardContent>
+      </Card>
+
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Add Catalog Item</DialogTitle>
+          </DialogHeader>
+          <form onSubmit={handleAdd} className="space-y-3 text-xs">
+            <div className="space-y-1">
+              <Label>Item Name *</Label>
+              <Input required value={name} onChange={(e) => setName(e.target.value)} />
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <Label>SKU</Label>
+                <Input value={sku} onChange={(e) => setSku(e.target.value)} />
+              </div>
+              <div className="space-y-1">
+                <Label>HSN Code</Label>
+                <Input value={hsn} onChange={(e) => setHsn(e.target.value)} />
+              </div>
+            </div>
+            <div className="grid grid-cols-3 gap-3">
+              <div className="space-y-1">
+                <Label>Purchase (₹)</Label>
+                <Input type="number" value={purchasePrice} onChange={(e) => setPurchasePrice(Number(e.target.value))} />
+              </div>
+              <div className="space-y-1">
+                <Label>Selling (₹)</Label>
+                <Input type="number" value={sellingPrice} onChange={(e) => setSellingPrice(Number(e.target.value))} />
+              </div>
+              <div className="space-y-1">
+                <Label>Opening Stock</Label>
+                <Input type="number" value={stockQty} onChange={(e) => setStockQty(Number(e.target.value))} />
+              </div>
+            </div>
+            <Button type="submit" className="w-full">Save Item</Button>
+          </form>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}

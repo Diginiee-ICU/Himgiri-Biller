@@ -1,0 +1,99 @@
+import jsPDF from "jspdf";
+import html2canvas from "html2canvas";
+import type { BusinessDocument } from "@/types/documents";
+import { STORE_METADATA } from "@/config/brand";
+import { numberToIndianRupees } from "@/utils/numberToWords";
+
+export async function generateInvoicePdfBlob(
+  doc: BusinessDocument,
+  element?: HTMLElement | null
+): Promise<Blob> {
+  if (element) {
+    try {
+      const canvas = await html2canvas(element, { scale: 2, useCORS: true, backgroundColor: "#ffffff" });
+      const imgData = canvas.toDataURL("image/png");
+      const pdf = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
+      const width = pdf.internal.pageSize.getWidth();
+      const height = (canvas.height * width) / canvas.width;
+      pdf.addImage(imgData, "PNG", 0, 0, width, height);
+      return pdf.output("blob");
+    } catch {
+      // fall through to vector jsPDF fallback
+    }
+  }
+
+  const pdf = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
+  pdf.setFontSize(16);
+  pdf.text(STORE_METADATA.name, 14, 18);
+  pdf.setFontSize(9);
+  pdf.text(`${STORE_METADATA.legalName} | GSTIN: ${STORE_METADATA.gstNumber}`, 14, 24);
+  pdf.text(STORE_METADATA.address, 14, 29);
+
+  pdf.setFontSize(12);
+  pdf.text(`Invoice: ${doc.documentNumber}`, 14, 40);
+  pdf.setFontSize(10);
+  pdf.text(`Date: ${doc.docDate}`, 140, 40);
+  pdf.text(`Bill To: ${doc.partyName}`, 14, 47);
+  if (doc.partyGstin) pdf.text(`GSTIN: ${doc.partyGstin}`, 14, 53);
+
+  let y = 64;
+  pdf.setFontSize(9);
+  pdf.text("Item", 14, y);
+  pdf.text("HSN", 105, y);
+  pdf.text("Qty", 132, y);
+  pdf.text("Total (INR)", 165, y);
+  y += 4;
+  pdf.line(14, y, 196, y);
+  y += 6;
+
+  for (const it of doc.items) {
+    pdf.text(String(it.productName).slice(0, 48), 14, y);
+    pdf.text(it.hsn || "76169990", 105, y);
+    pdf.text(String(it.quantity), 132, y);
+    pdf.text(it.lineTotal.toFixed(2), 165, y);
+    y += 6;
+    if (y > 265) {
+      pdf.addPage();
+      y = 20;
+    }
+  }
+
+  y += 4;
+  pdf.line(14, y, 196, y);
+  y += 8;
+  pdf.setFontSize(11);
+  pdf.text(`Grand Total: INR ${doc.grandTotal.toFixed(2)}`, 14, y);
+  y += 6;
+  pdf.setFontSize(9);
+  pdf.text(numberToIndianRupees(doc.grandTotal), 14, y);
+
+  return pdf.output("blob");
+}
+
+export async function downloadInvoicePdf(doc: BusinessDocument, element?: HTMLElement | null) {
+  const blob = await generateInvoicePdfBlob(doc, element);
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `${doc.documentNumber}_HIMGIRI.pdf`;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+export function shareInvoiceOnWhatsApp(doc: BusinessDocument) {
+  const phoneDigits = (doc.partyPhone || "").replace(/[^0-9]/g, "");
+  const formattedPhone = phoneDigits.length === 10 ? `91${phoneDigits}` : phoneDigits;
+  const text = encodeURIComponent(
+    `*${STORE_METADATA.name} (${STORE_METADATA.legalName})*\n` +
+      `Tax Invoice: *${doc.documentNumber}*\n` +
+      `Date: ${doc.docDate}\n` +
+      `Party: ${doc.partyName}\n` +
+      `Taxable: ₹${doc.taxableTotal.toFixed(2)} | GST: ₹${doc.taxTotal.toFixed(2)}\n` +
+      `*Grand Total: ₹${doc.grandTotal.toFixed(2)}*\n` +
+      `Status: ${doc.status.toUpperCase()}`
+  );
+  const base = formattedPhone
+    ? `https://wa.me/${formattedPhone}?text=${text}`
+    : `https://wa.me/?text=${text}`;
+  window.open(base, "_blank", "noopener,noreferrer");
+}

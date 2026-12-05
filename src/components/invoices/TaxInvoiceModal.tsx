@@ -1,0 +1,210 @@
+import { useRef } from "react";
+import { Dialog, DialogContent } from "@/components/ui/dialog";
+import { Button } from "@/components/ui/button";
+import { STORE_METADATA } from "@/config/brand";
+import type { BusinessDocument } from "@/types/documents";
+import { numberToIndianRupees } from "@/utils/numberToWords";
+import { downloadInvoicePdf, shareInvoiceOnWhatsApp } from "@/utils/whatsappPdfShare";
+import { useSendInvoice } from "@/hooks/useSendInvoice";
+import { formatINR } from "@/lib/utils";
+import Logo from "@/assets/logo.svg";
+import { Download, Mail, MessageCircle, Printer, ShieldCheck } from "lucide-react";
+
+interface TaxInvoiceModalProps {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  document: BusinessDocument | null;
+}
+
+export function TaxInvoiceModal({ open, onOpenChange, document: doc }: TaxInvoiceModalProps) {
+  const printRef = useRef<HTMLDivElement>(null);
+  const { sendEmailInvoice, sending } = useSendInvoice();
+
+  if (!doc) return null;
+
+  const amountWords = numberToIndianRupees(doc.grandTotal);
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="max-w-4xl max-h-[92vh] flex flex-col p-0 overflow-hidden">
+        <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-3.5 border-b border-border bg-muted/40 print:hidden">
+          <div>
+            <h2 className="text-sm font-black">GST Tax Invoice #{doc.documentNumber}</h2>
+            <p className="text-[11px] text-muted-foreground">
+              Original for Recipient • {STORE_METADATA.legalName}
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 pr-6">
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => downloadInvoicePdf(doc, printRef.current)}
+            >
+              <Download className="w-3.5 h-3.5" />
+              PDF
+            </Button>
+            <Button size="sm" variant="outline" onClick={() => shareInvoiceOnWhatsApp(doc)}>
+              <MessageCircle className="w-3.5 h-3.5 text-emerald-600" />
+              WhatsApp
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={sending}
+              onClick={() => sendEmailInvoice(doc)}
+            >
+              <Mail className="w-3.5 h-3.5 text-primary" />
+              {sending ? "Sending..." : "Email"}
+            </Button>
+            <Button size="sm" onClick={() => window.print()}>
+              <Printer className="w-3.5 h-3.5" />
+              Print A4
+            </Button>
+          </div>
+        </div>
+
+        <div className="overflow-y-auto p-6 bg-white text-slate-900" ref={printRef}>
+          <div className="border border-slate-300 rounded-xl overflow-hidden">
+            {/* Branded Dark Header */}
+            <div className="bg-slate-900 text-white p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b-4 border-primary">
+              <div className="flex items-center gap-3">
+                <div className="bg-white rounded-lg p-1.5 w-16 h-11 flex items-center justify-center">
+                  <img src={Logo} alt={STORE_METADATA.name} className="w-full h-full object-contain" />
+                </div>
+                <div>
+                  <h1 className="text-xl font-black tracking-tight">{STORE_METADATA.name}</h1>
+                  <p className="text-xs text-slate-300">{STORE_METADATA.legalName}</p>
+                  <p className="text-[10px] text-orange-400 font-bold tracking-wider">
+                    {STORE_METADATA.motto}
+                  </p>
+                </div>
+              </div>
+              <div className="sm:text-right">
+                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-emerald-500/20 text-emerald-300 text-[11px] font-bold uppercase">
+                  <ShieldCheck className="w-3.5 h-3.5" />
+                  GST Tax Invoice
+                </span>
+                <p className="text-sm font-mono font-bold mt-1">{doc.documentNumber}</p>
+                <p className="text-xs text-slate-300">Date: {doc.docDate}</p>
+              </div>
+            </div>
+
+            {/* Supplier & Buyer */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 border-b border-slate-300 text-xs">
+              <div className="p-4 border-b sm:border-b-0 sm:border-r border-slate-300 space-y-1">
+                <p className="text-[10px] font-bold uppercase text-slate-500">Supplier Details</p>
+                <p className="font-bold text-sm">
+                  {STORE_METADATA.legalName} ({STORE_METADATA.name})
+                </p>
+                <p className="text-slate-600">{STORE_METADATA.address}</p>
+                <p>
+                  GSTIN: <strong className="font-mono">{STORE_METADATA.gstNumber}</strong> | State:{" "}
+                  {STORE_METADATA.placeOfSupply}
+                </p>
+                <p>
+                  Phone: {STORE_METADATA.phone} | {STORE_METADATA.email}
+                </p>
+              </div>
+              <div className="p-4 space-y-1">
+                <p className="text-[10px] font-bold uppercase text-slate-500">Bill &amp; Ship To</p>
+                <p className="font-bold text-sm">{doc.partyName}</p>
+                {doc.partyAddress && <p className="text-slate-600">{doc.partyAddress}</p>}
+                <p>
+                  GSTIN:{" "}
+                  <strong className="font-mono">
+                    {doc.partyGstin || "Unregistered / Commercial"}
+                  </strong>
+                </p>
+                <p>
+                  Place of Supply: <strong>{doc.placeOfSupply || STORE_METADATA.placeOfSupply}</strong>
+                </p>
+              </div>
+            </div>
+
+            {/* Line Items */}
+            <table className="w-full text-xs border-collapse">
+              <thead>
+                <tr className="bg-slate-100 border-b border-slate-300 text-slate-700">
+                  <th className="p-2.5 text-center">#</th>
+                  <th className="p-2.5 text-left">Description</th>
+                  <th className="p-2.5 text-center">HSN</th>
+                  <th className="p-2.5 text-right">Qty</th>
+                  <th className="p-2.5 text-right">Rate</th>
+                  <th className="p-2.5 text-right">Taxable</th>
+                  <th className="p-2.5 text-right">GST</th>
+                  <th className="p-2.5 text-right">Total</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200">
+                {doc.items.map((it, idx) => (
+                  <tr key={it.id || idx}>
+                    <td className="p-2.5 text-center">{idx + 1}</td>
+                    <td className="p-2.5 font-semibold">{it.productName}</td>
+                    <td className="p-2.5 text-center font-mono">{it.hsn || "76169990"}</td>
+                    <td className="p-2.5 text-right font-mono">
+                      {it.quantity} {it.unit}
+                    </td>
+                    <td className="p-2.5 text-right font-mono">{formatINR(it.rate)}</td>
+                    <td className="p-2.5 text-right font-mono">{formatINR(it.taxableAmount)}</td>
+                    <td className="p-2.5 text-right font-mono">
+                      {it.taxRate}% ({formatINR(it.cgstAmount + it.sgstAmount + it.igstAmount)})
+                    </td>
+                    <td className="p-2.5 text-right font-bold font-mono">
+                      {formatINR(it.lineTotal)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+
+            {/* Totals & Words */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 border-t border-slate-300 bg-slate-50 text-xs">
+              <div className="p-4 border-b sm:border-b-0 sm:border-r border-slate-300 space-y-2">
+                <p className="text-[10px] font-bold uppercase text-slate-500">Amount in Words</p>
+                <p className="font-bold text-slate-900">{amountWords}</p>
+                {doc.notes && (
+                  <p className="text-slate-600 pt-1">
+                    <strong>Notes:</strong> {doc.notes}
+                  </p>
+                )}
+              </div>
+              <div className="p-4 space-y-1.5 font-mono">
+                <div className="flex justify-between">
+                  <span>Taxable Value</span>
+                  <span>{formatINR(doc.taxableTotal)}</span>
+                </div>
+                {doc.igstTotal > 0 ? (
+                  <div className="flex justify-between">
+                    <span>IGST</span>
+                    <span>{formatINR(doc.igstTotal)}</span>
+                  </div>
+                ) : (
+                  <>
+                    <div className="flex justify-between">
+                      <span>CGST</span>
+                      <span>{formatINR(doc.cgstTotal)}</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span>SGST</span>
+                      <span>{formatINR(doc.sgstTotal)}</span>
+                    </div>
+                  </>
+                )}
+                {doc.roundOff !== 0 && (
+                  <div className="flex justify-between">
+                    <span>Round Off</span>
+                    <span>{formatINR(doc.roundOff)}</span>
+                  </div>
+                )}
+                <div className="flex justify-between text-sm font-black border-t border-slate-300 pt-2 text-slate-900">
+                  <span>Grand Total</span>
+                  <span>{formatINR(doc.grandTotal)}</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}

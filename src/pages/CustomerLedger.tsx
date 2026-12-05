@@ -1,0 +1,169 @@
+import { useEffect, useMemo, useState } from "react";
+import { useParams, Link } from "react-router-dom";
+import { useOrganization } from "@/hooks/useOrganization";
+import { useAuth } from "@/contexts/AuthContext";
+import {
+  partiesService,
+  type CreditTransactionRecord,
+  type PartyRecord,
+  type PartyType,
+} from "@/services/partiesService";
+import { reconcilePartyLedger } from "@/utils/ledgerReconciliation";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { formatINR } from "@/lib/utils";
+import { toast } from "sonner";
+import { ArrowLeft, PlusCircle } from "lucide-react";
+
+export default function CustomerLedger() {
+  const { partyType = "customer", partyId = "" } = useParams<{
+    partyType: PartyType;
+    partyId: string;
+  }>();
+  const { orgId } = useOrganization();
+  const { user } = useAuth();
+  const [party, setParty] = useState<PartyRecord | null>(null);
+  const [txns, setTxns] = useState<CreditTransactionRecord[]>([]);
+  const [amount, setAmount] = useState(0);
+  const [mode, setMode] = useState("UPI");
+  const [note, setNote] = useState("");
+
+  const load = async () => {
+    if (!orgId || !partyId) return;
+    const list =
+      partyType === "supplier"
+        ? await partiesService.listSuppliers(orgId)
+        : await partiesService.listCustomers(orgId);
+    setParty(list.find((p) => p.id === partyId) || null);
+    const rows = await partiesService.listTransactions(orgId, partyType as PartyType, partyId);
+    setTxns(rows);
+  };
+
+  useEffect(() => {
+    load();
+  }, [orgId, partyId, partyType]);
+
+  const reconciled = useMemo(() => {
+    if (!party) return { rows: [], closingBalance: 0 };
+    return reconcilePartyLedger(
+      party.opening_balance,
+      party.balance_type,
+      txns.map((t) => ({
+        id: t.id,
+        date: t.created_at.split("T")[0],
+        kind: t.type === "payment" ? "payment" : "invoice",
+        reference: t.reference_type || t.type,
+        description: t.description || t.payment_mode,
+        debit: t.type === "debit" ? Number(t.amount) : 0,
+        credit: t.type === "credit" || t.type === "payment" ? Number(t.amount) : 0,
+      }))
+    );
+  }, [party, txns]);
+
+  const handleRecordPayment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!orgId || !partyId || amount <= 0) return;
+    await partiesService.recordTransaction(
+      orgId,
+      {
+        party_type: partyType as PartyType,
+        party_id: partyId,
+        type: "payment",
+        amount,
+        payment_mode: mode,
+        description: note || `Payment received (${mode})`,
+        reference_id: "",
+        reference_type: "khata_payment",
+      },
+      user?.id
+    );
+    toast.success("Khata payment recorded");
+    setAmount(0);
+    setNote("");
+    load();
+  };
+
+  return (
+    <div className="space-y-5">
+      <div className="flex items-center justify-between">
+        <div className="flex items-center gap-3">
+          <Button asChild variant="outline" size="icon">
+            <Link to="/parties">
+              <ArrowLeft className="w-4 h-4" />
+            </Link>
+          </Button>
+          <div>
+            <h1 className="text-xl font-black">{party?.name || "Khata Statement"}</h1>
+            <p className="text-xs text-muted-foreground">
+              {party?.gstin ? `GSTIN: ${party.gstin} • ` : ""}
+              Closing Balance:{" "}
+              <strong className="font-mono text-primary">
+                {formatINR(reconciled.closingBalance)}
+              </strong>
+            </p>
+          </div>
+        </div>
+      </div>
+
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-sm">Record Udhar Khata Payment</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <form onSubmit={handleRecordPayment} className="grid grid-cols-1 sm:grid-cols-4 gap-3 items-end text-xs">
+            <div className="space-y-1">
+              <Label>Amount (₹)</Label>
+              <Input type="number" min={1} required value={amount || ""} onChange={(e) => setAmount(Number(e.target.value))} />
+            </div>
+            <div className="space-y-1">
+              <Label>Mode</Label>
+              <Input value={mode} onChange={(e) => setMode(e.target.value)} />
+            </div>
+            <div className="space-y-1">
+              <Label>Note / UTR</Label>
+              <Input value={note} onChange={(e) => setNote(e.target.value)} placeholder="UTR / Cash note" />
+            </div>
+            <Button type="submit">
+              <PlusCircle className="w-4 h-4" />
+              Record Entry
+            </Button>
+          </form>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-sm">Ledger Timeline</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs text-left">
+              <thead className="bg-muted/50 text-[11px] uppercase text-muted-foreground border-b border-border">
+                <tr>
+                  <th className="px-3 py-2">Date</th>
+                  <th className="px-3 py-2">Description</th>
+                  <th className="px-3 py-2 text-right">Debit</th>
+                  <th className="px-3 py-2 text-right">Credit / Paid</th>
+                  <th className="px-3 py-2 text-right">Balance</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border">
+                {reconciled.rows.map((r) => (
+                  <tr key={r.id}>
+                    <td className="px-3 py-2 font-mono">{r.date}</td>
+                    <td className="px-3 py-2">{r.description}</td>
+                    <td className="px-3 py-2 text-right font-mono">{r.debit ? formatINR(r.debit) : "—"}</td>
+                    <td className="px-3 py-2 text-right font-mono text-emerald-600">{r.credit ? formatINR(r.credit) : "—"}</td>
+                    <td className="px-3 py-2 text-right font-mono font-bold">{formatINR(r.runningBalance)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </CardContent>
+      </Card>
+    </div>
+  );
+}

@@ -1,0 +1,163 @@
+import { supabase, isSupabaseConfigured } from "@/integrations/supabase/client";
+import { inferLadderHsn } from "@/utils/bundlePricing";
+
+export interface ProductRecord {
+  id: string;
+  org_id: string;
+  name: string;
+  sku: string;
+  barcode: string;
+  hsn_code: string;
+  category: string;
+  material: string;
+  steps?: number | null;
+  unit: string;
+  alt_unit?: string | null;
+  alt_unit_conversion?: number | null;
+  purchase_price: number;
+  selling_price: number;
+  mrp: number;
+  gst_rate: number;
+  stock_quantity: number;
+  low_stock_alert: number;
+  is_active: boolean;
+  created_at?: string;
+}
+
+const LOCAL_PRODUCTS_PREFIX = "himgiri_biller_products_";
+
+export function getLocalCachedProducts(orgId: string): ProductRecord[] {
+  try {
+    const raw = localStorage.getItem(`${LOCAL_PRODUCTS_PREFIX}${orgId}`);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export function setLocalCachedProducts(orgId: string, products: ProductRecord[]) {
+  try {
+    localStorage.setItem(`${LOCAL_PRODUCTS_PREFIX}${orgId}`, JSON.stringify(products));
+  } catch {
+    // ignore
+  }
+}
+
+export function notifyStockUpdated(orgId: string) {
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent("himgiri_stock_updated", { detail: { orgId } }));
+  }
+}
+
+export const productsService = {
+  async list(orgId: string): Promise<ProductRecord[]> {
+    if (!orgId) return [];
+    if (!isSupabaseConfigured) return getLocalCachedProducts(orgId);
+
+    const { data, error } = await supabase
+      .from("products")
+      .select("*")
+      .eq("org_id", orgId)
+      .eq("is_active", true)
+      .order("name", { ascending: true });
+
+    if (error) {
+      console.warn("[productsService] Falling back to local cache:", error.message);
+      return getLocalCachedProducts(orgId);
+    }
+
+    const rows = (data || []) as ProductRecord[];
+    setLocalCachedProducts(orgId, rows);
+    return rows;
+  },
+
+  async create(
+    orgId: string,
+    input: Partial<ProductRecord> & { name: string }
+  ): Promise<ProductRecord> {
+    const payload = {
+      org_id: orgId,
+      name: input.name.trim(),
+      sku: input.sku || `HL-${Date.now().toString(36).toUpperCase()}`,
+      barcode: input.barcode || "",
+      hsn_code: input.hsn_code || inferLadderHsn(input.name, input.material),
+      category: input.category || "Ladders",
+      material: input.material || "",
+      steps: input.steps ?? null,
+      unit: (input.unit || "PCS").toUpperCase(),
+      alt_unit: input.alt_unit || null,
+      alt_unit_conversion: input.alt_unit_conversion ?? null,
+      purchase_price: Number(input.purchase_price || 0),
+      selling_price: Number(input.selling_price || 0),
+      mrp: Number(input.mrp || input.selling_price || 0),
+      gst_rate: Number(input.gst_rate ?? 18),
+      stock_quantity: Number(input.stock_quantity || 0),
+      low_stock_alert: Number(input.low_stock_alert ?? 5),
+      is_active: true,
+    };
+
+    const { data, error } = await supabase
+      .from("products")
+      .insert(payload)
+      .select("*")
+      .single();
+
+    if (error || !data) {
+      throw new Error(error?.message || "Failed to create product");
+    }
+
+    const existing = getLocalCachedProducts(orgId);
+    setLocalCachedProducts(orgId, [data as ProductRecord, ...existing]);
+    notifyStockUpdated(orgId);
+    return data as ProductRecord;
+  },
+
+  async update(orgId: string, id: string, patch: Partial<ProductRecord>): Promise<ProductRecord> {
+    const { data, error } = await supabase
+      .from("products")
+      .update({ ...patch, updated_at: new Date().toISOString() })
+      .eq("id", id)
+      .eq("org_id", orgId)
+      .select("*")
+      .single();
+
+    if (error || !data) {
+      throw new Error(error?.message || "Failed to update product");
+    }
+    notifyStockUpdated(orgId);
+    return data as ProductRecord;
+  },
+
+  async adjustStock(orgId: string, productId: string, delta: number): Promise<number> {
+    const { data, error } = await supabase.rpc("adjust_product_stock", {
+      p_org_id: orgId,
+      p_product_id: productId,
+      p_delta: delta,
+    });
+    if (error) {
+      console.warn("[productsService] adjustStock error:", error.message);
+      return 0;
+    }
+    notifyStockUpdated(orgId);
+    return Number(data || 0);
+  },
+
+  async seedHimgiriCatalog(orgId: string): Promise<number> {
+    const starterLadders: Array<Partial<ProductRecord> & { name: string }> = [
+      { name: "Himgiri 4-Step Iron Fold Ladder", sku: "HL-IRN-4", hsn_code: "73269099", material: "Iron / Carbon Steel", steps: 4, selling_price: 1850, purchase_price: 1400, mrp: 2499, gst_rate: 18, stock_quantity: 40 },
+      { name: "Himgiri 5-Step Iron Fold Ladder", sku: "HL-IRN-5", hsn_code: "73269099", material: "Iron / Carbon Steel", steps: 5, selling_price: 2250, purchase_price: 1720, mrp: 2999, gst_rate: 18, stock_quantity: 35 },
+      { name: "Himgiri 6-Step Iron Fold Ladder", sku: "HL-IRN-6", hsn_code: "73269099", material: "Iron / Carbon Steel", steps: 6, selling_price: 2650, purchase_price: 2050, mrp: 3599, gst_rate: 18, stock_quantity: 30 },
+      { name: "Himgiri 5-Step Aluminium Heavy-Duty Ladder", sku: "HL-ALU-5", hsn_code: "76169990", material: "High-Grade Aluminium Alloy", steps: 5, selling_price: 3450, purchase_price: 2700, mrp: 4599, gst_rate: 18, stock_quantity: 25 },
+      { name: "Himgiri 6-Step Aluminium Heavy-Duty Ladder", sku: "HL-ALU-6", hsn_code: "76169990", material: "High-Grade Aluminium Alloy", steps: 6, selling_price: 3950, purchase_price: 3100, mrp: 5299, gst_rate: 18, stock_quantity: 25 },
+      { name: "Himgiri 7-Step Aluminium Heavy-Duty Ladder", sku: "HL-ALU-7", hsn_code: "76169990", material: "High-Grade Aluminium Alloy", steps: 7, selling_price: 4550, purchase_price: 3600, mrp: 5999, gst_rate: 18, stock_quantity: 20 },
+    ];
+
+    let inserted = 0;
+    for (const item of starterLadders) {
+      await this.create(orgId, item);
+      inserted++;
+    }
+    return inserted;
+  },
+};

@@ -1,0 +1,570 @@
+import { useState, useEffect, useMemo } from "react";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Badge } from "@/components/ui/badge";
+import { Switch } from "@/components/ui/switch";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { useOrganization } from "@/hooks/useOrganization";
+import { useAuth } from "@/contexts/AuthContext";
+import { productsService, type ProductRecord } from "@/services/productsService";
+import { partiesService, type PartyRecord } from "@/services/partiesService";
+import { documentsService } from "@/services/documentsService";
+import { networkInvoicingService } from "@/services/networkInvoicingService";
+import { calculateInvoiceBreakdown, isInterStateSupply } from "@/utils/invoiceCalculations";
+import { inferLadderHsn } from "@/utils/bundlePricing";
+import type { BusinessDocument, DocumentLineItem, DocumentType } from "@/types/documents";
+import type { ConnectedOrgInfo } from "@/types/networkInvoicing";
+import { formatINR } from "@/lib/utils";
+import { toast } from "sonner";
+import { Loader2, Plus, Radio, Trash2 } from "lucide-react";
+
+interface DocumentEditorModalProps {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  defaultDocType?: DocumentType;
+  onSaved?: (doc: BusinessDocument) => void;
+}
+
+interface DraftLine {
+  productId?: string;
+  productName: string;
+  barcode?: string;
+  sku?: string;
+  hsn: string;
+  quantity: number;
+  unit: string;
+  rate: number;
+  taxRate: number;
+  discountPercent: number;
+}
+
+export function DocumentEditorModal({
+  open,
+  onOpenChange,
+  defaultDocType = "sales_invoice",
+  onSaved,
+}: DocumentEditorModalProps) {
+  const { org, orgId } = useOrganization();
+  const { user } = useAuth();
+
+  const [docType, setDocType] = useState<DocumentType>(defaultDocType);
+  const [taxMode, setTaxMode] = useState<"exclusive" | "inclusive">("exclusive");
+  const [partyId, setPartyId] = useState<string>("");
+  const [partyName, setPartyName] = useState("");
+  const [partyPhone, setPartyPhone] = useState("");
+  const [partyEmail, setPartyEmail] = useState("");
+  const [partyGstin, setPartyGstin] = useState("");
+  const [partyAddress, setPartyAddress] = useState("");
+  const [placeOfSupply, setPlaceOfSupply] = useState(
+    org?.state_code ? `${org.state_code}-${org.state}` : "09-Uttar Pradesh"
+  );
+  const [paymentMethod, setPaymentMethod] = useState("Credit");
+  const [paidAmount, setPaidAmount] = useState(0);
+  const [notes, setNotes] = useState("");
+  const [sendToNetwork, setSendToNetwork] = useState(true);
+  const [matchedOrg, setMatchedOrg] = useState<ConnectedOrgInfo | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  const [products, setProducts] = useState<ProductRecord[]>([]);
+  const [parties, setParties] = useState<PartyRecord[]>([]);
+  const [lines, setLines] = useState<DraftLine[]>([
+    { productName: "", hsn: "76169990", quantity: 1, unit: "PCS", rate: 0, taxRate: 18, discountPercent: 0 },
+  ]);
+
+  useEffect(() => {
+    setDocType(defaultDocType);
+  }, [defaultDocType]);
+
+  useEffect(() => {
+    if (!open || !orgId) return;
+    productsService.list(orgId).then(setProducts).catch(() => {});
+    const isPurchase = docType.startsWith("purchase");
+    (isPurchase ? partiesService.listSuppliers(orgId) : partiesService.listCustomers(orgId))
+      .then(setParties)
+      .catch(() => {});
+  }, [open, orgId, docType]);
+
+  // Live B2B Network Partner discovery by GSTIN / Phone / Name
+  useEffect(() => {
+    if (!open || !orgId || docType !== "sales_invoice") {
+      setMatchedOrg(null);
+      return;
+    }
+    const timer = setTimeout(async () => {
+      if (!partyGstin && !partyPhone && partyName.trim().length < 3) {
+        setMatchedOrg(null);
+        return;
+      }
+      const match = await networkInvoicingService.findConnectedOrganization({
+        gstin: partyGstin,
+        phone: partyPhone,
+        name: partyName,
+        excludeOrgId: orgId,
+      });
+      setMatchedOrg(match);
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [open, orgId, docType, partyGstin, partyPhone, partyName]);
+
+  const isInterState = isInterStateSupply(org?.state_code, partyGstin || placeOfSupply);
+
+  const calc = useMemo(
+    () =>
+      calculateInvoiceBreakdown({
+        items: lines.map((l) => ({
+          quantity: l.quantity,
+          rate: l.rate,
+          discountPercent: l.discountPercent,
+          discountAmount: 0,
+          taxRate: l.taxRate,
+          taxType: taxMode,
+        })),
+        defaultTaxType: taxMode,
+        overallDiscountType: "flat",
+        overallDiscountValue: 0,
+        autoRoundOff: true,
+        manualRoundOff: 0,
+        isInterState,
+      }),
+    [lines, taxMode, isInterState]
+  );
+
+  const handleSelectParty = (id: string) => {
+    setPartyId(id);
+    const p = parties.find((x) => x.id === id);
+    if (p) {
+      setPartyName(p.name);
+      setPartyPhone(p.phone);
+      setPartyEmail(p.email);
+      setPartyGstin(p.gstin);
+      setPartyAddress(p.address);
+      if (p.state_code) setPlaceOfSupply(`${p.state_code}-${p.state || "State"}`);
+    }
+  };
+
+  const handleSelectProduct = (idx: number, prodId: string) => {
+    const prod = products.find((p) => p.id === prodId);
+    if (!prod) return;
+    setLines((prev) =>
+      prev.map((l, i) =>
+        i === idx
+          ? {
+              ...l,
+              productId: prod.id,
+              productName: prod.name,
+              barcode: prod.barcode,
+              sku: prod.sku,
+              hsn: prod.hsn_code || inferLadderHsn(prod.name, prod.material),
+              unit: prod.unit || "PCS",
+              rate: docType.startsWith("purchase") ? prod.purchase_price : prod.selling_price,
+              taxRate: prod.gst_rate ?? 18,
+            }
+          : l
+      )
+    );
+  };
+
+  const handleSave = async () => {
+    if (!org || !orgId) return;
+    if (!partyName.trim()) {
+      toast.error("Please enter a party or buyer name.");
+      return;
+    }
+    const validLines = lines.filter((l) => l.productName.trim() && l.quantity > 0);
+    if (validLines.length === 0) {
+      toast.error("Add at least one line item.");
+      return;
+    }
+
+    setSaving(true);
+    try {
+      const docNumber = await documentsService.nextNumber(orgId, docType);
+      const nowIso = new Date().toISOString();
+      const grand = calc.totals.grandTotal;
+      const effectivePaid =
+        paymentMethod === "Credit" ? Math.min(grand, Number(paidAmount || 0)) : grand;
+      const balance = Math.max(0, Number((grand - effectivePaid).toFixed(2)));
+      const status =
+        balance <= 0 ? "paid" : effectivePaid > 0 ? "partial" : "unpaid";
+
+      const items: DocumentLineItem[] = validLines.map((l, idx) => {
+        const r = calc.recalculatedItems[idx];
+        return {
+          id: `item-${Date.now()}-${idx}`,
+          productId: l.productId,
+          productName: l.productName,
+          barcode: l.barcode,
+          sku: l.sku,
+          hsn: l.hsn,
+          quantity: l.quantity,
+          unit: l.unit,
+          rate: l.rate,
+          taxType: taxMode,
+          discountPercent: l.discountPercent,
+          discountAmount: r?.discountAmount || 0,
+          taxRate: l.taxRate,
+          taxableAmount: r?.taxableAmount || 0,
+          cgstAmount: r?.cgstAmount || 0,
+          sgstAmount: r?.sgstAmount || 0,
+          igstAmount: r?.igstAmount || 0,
+          lineTotal: r?.lineTotal || 0,
+        };
+      });
+
+      const saved = await documentsService.saveDocument(
+        {
+          organizationId: orgId,
+          docType,
+          defaultTaxType: taxMode,
+          documentNumber: docNumber,
+          partyId: partyId || undefined,
+          partyType: docType.startsWith("purchase") ? "supplier" : "customer",
+          partyName: partyName.trim(),
+          partyPhone: partyPhone.trim(),
+          partyEmail: partyEmail.trim(),
+          partyGstin: partyGstin.trim().toUpperCase(),
+          partyAddress: partyAddress.trim(),
+          placeOfSupply,
+          docDate: nowIso.split("T")[0],
+          dueDate: nowIso.split("T")[0],
+          paymentTerms: paymentMethod === "Credit" ? "Net 15" : "Due on Receipt",
+          paymentMethod,
+          items,
+          subtotal: calc.totals.rawSubtotal,
+          discountTotal: calc.totals.totalDiscount,
+          taxableTotal: calc.totals.taxableTotal,
+          cgstTotal: calc.totals.cgstTotal,
+          sgstTotal: calc.totals.sgstTotal,
+          igstTotal: calc.totals.igstTotal,
+          taxTotal: calc.totals.taxTotal,
+          roundOff: calc.totals.roundOff,
+          grandTotal: grand,
+          paidAmount: effectivePaid,
+          balanceDue: balance,
+          status,
+          notes,
+          created_at: nowIso,
+        },
+        user?.id
+      );
+
+      if (docType === "sales_invoice" && sendToNetwork && (matchedOrg || partyPhone || partyGstin)) {
+        await networkInvoicingService.sendNetworkInvoice({
+          senderOrg: org,
+          senderUserId: user?.id,
+          senderUserName: (user?.user_metadata?.full_name as string) || user?.email,
+          document: saved,
+          recipientOrg: matchedOrg,
+        });
+        toast.success(
+          matchedOrg
+            ? `Saved #${docNumber} & sent live to ${matchedOrg.name} on B2B Network!`
+            : `Saved #${docNumber} & queued on B2B Network.`
+        );
+      } else {
+        toast.success(`Saved ${docNumber} successfully.`);
+      }
+
+      onSaved?.(saved);
+      onOpenChange(false);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to save document");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="max-w-4xl max-h-[92vh] overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle>Create GST Document</DialogTitle>
+        </DialogHeader>
+
+        <div className="space-y-5 text-xs">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="space-y-1.5">
+              <Label>Document Type</Label>
+              <Select value={docType} onValueChange={(v) => setDocType(v as DocumentType)}>
+                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="sales_invoice">Sales Invoice</SelectItem>
+                  <SelectItem value="quotation">Quotation / Estimate</SelectItem>
+                  <SelectItem value="proforma_invoice">Proforma Invoice</SelectItem>
+                  <SelectItem value="delivery_challan">Delivery Challan</SelectItem>
+                  <SelectItem value="sales_return">Sales Return / Credit Note</SelectItem>
+                  <SelectItem value="purchase_invoice">Purchase Invoice</SelectItem>
+                  <SelectItem value="purchase_return">Purchase Return / Debit Note</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-1.5">
+              <Label>GST Pricing Mode</Label>
+              <Select value={taxMode} onValueChange={(v) => setTaxMode(v as any)}>
+                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="exclusive">Exclusive (Without Tax)</SelectItem>
+                  <SelectItem value="inclusive">Inclusive (With Tax)</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-1.5">
+              <Label>Saved Party (Optional)</Label>
+              <Select value={partyId} onValueChange={handleSelectParty}>
+                <SelectTrigger><SelectValue placeholder="Select party..." /></SelectTrigger>
+                <SelectContent>
+                  {parties.map((p) => (
+                    <SelectItem key={p.id} value={p.id}>
+                      {p.name} {p.gstin ? `(${p.gstin})` : ""}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
+
+          {/* Party Fields */}
+          <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 p-4 rounded-xl border border-border bg-muted/20">
+            <div className="space-y-1.5 sm:col-span-2">
+              <Label>Party / Business Name *</Label>
+              <Input value={partyName} onChange={(e) => setPartyName(e.target.value)} placeholder="e.g. Sharma Hardware Distributors" />
+            </div>
+            <div className="space-y-1.5">
+              <Label>Phone (10-digit for Network)</Label>
+              <Input value={partyPhone} onChange={(e) => setPartyPhone(e.target.value)} placeholder="9876543210" />
+            </div>
+            <div className="space-y-1.5">
+              <Label>Buyer GSTIN</Label>
+              <Input value={partyGstin} onChange={(e) => setPartyGstin(e.target.value.toUpperCase())} placeholder="09ABCDE1234F1Z5" />
+            </div>
+            <div className="space-y-1.5 sm:col-span-2">
+              <Label>Billing / Shipping Address</Label>
+              <Input value={partyAddress} onChange={(e) => setPartyAddress(e.target.value)} placeholder="Full commercial address" />
+            </div>
+            <div className="space-y-1.5">
+              <Label>Email (for Invoice PDF)</Label>
+              <Input value={partyEmail} onChange={(e) => setPartyEmail(e.target.value)} placeholder="buyer@company.in" />
+            </div>
+            <div className="space-y-1.5">
+              <Label>Place of Supply</Label>
+              <Input value={placeOfSupply} onChange={(e) => setPlaceOfSupply(e.target.value)} placeholder="09-Uttar Pradesh" />
+            </div>
+          </div>
+
+          {docType === "sales_invoice" && (
+            <div className="flex flex-wrap items-center justify-between gap-3 p-3.5 rounded-xl border border-primary/30 bg-primary/5">
+              <div className="flex items-center gap-2.5">
+                <Radio className="w-4 h-4 text-primary" />
+                <div>
+                  <p className="font-bold text-xs">
+                    {matchedOrg
+                      ? `B2B Network Match Found: ${matchedOrg.name}`
+                      : "B2B Network Auto-Inward Dispatch"}
+                  </p>
+                  <p className="text-[11px] text-muted-foreground">
+                    {matchedOrg
+                      ? "Buyer receives instant chime & 1-click Auto-Inward into their Purchases."
+                      : "Enter buyer GSTIN or phone to route live to their Biller account."}
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                {matchedOrg && <Badge>Connected Partner</Badge>}
+                <Switch checked={sendToNetwork} onCheckedChange={setSendToNetwork} />
+              </div>
+            </div>
+          )}
+
+          {/* Line Items */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <Label className="uppercase tracking-wider">Line Items</Label>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() =>
+                  setLines((prev) => [
+                    ...prev,
+                    { productName: "", hsn: "76169990", quantity: 1, unit: "PCS", rate: 0, taxRate: 18, discountPercent: 0 },
+                  ])
+                }
+              >
+                <Plus className="w-3.5 h-3.5" />
+                Add Line
+              </Button>
+            </div>
+
+            {lines.map((line, idx) => (
+              <div key={idx} className="grid grid-cols-12 gap-2 items-end p-3 rounded-xl border border-border bg-card">
+                <div className="col-span-12 sm:col-span-4 space-y-1">
+                  <Label>Item / Ladder SKU</Label>
+                  {products.length > 0 && (
+                    <Select onValueChange={(v) => handleSelectProduct(idx, v)}>
+                      <SelectTrigger className="h-8 text-xs mb-1"><SelectValue placeholder="Pick catalog item..." /></SelectTrigger>
+                      <SelectContent>
+                        {products.map((p) => (
+                          <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  )}
+                  <Input
+                    value={line.productName}
+                    onChange={(e) =>
+                      setLines((prev) =>
+                        prev.map((l, i) => (i === idx ? { ...l, productName: e.target.value } : l))
+                      )
+                    }
+                    placeholder="Product name"
+                  />
+                </div>
+                <div className="col-span-4 sm:col-span-2 space-y-1">
+                  <Label>HSN</Label>
+                  <Input
+                    value={line.hsn}
+                    onChange={(e) =>
+                      setLines((prev) => prev.map((l, i) => (i === idx ? { ...l, hsn: e.target.value } : l)))
+                    }
+                  />
+                </div>
+                <div className="col-span-4 sm:col-span-1 space-y-1">
+                  <Label>Qty</Label>
+                  <Input
+                    type="number"
+                    min={1}
+                    value={line.quantity}
+                    onChange={(e) =>
+                      setLines((prev) =>
+                        prev.map((l, i) => (i === idx ? { ...l, quantity: Number(e.target.value) } : l))
+                      )
+                    }
+                  />
+                </div>
+                <div className="col-span-4 sm:col-span-2 space-y-1">
+                  <Label>Rate (₹)</Label>
+                  <Input
+                    type="number"
+                    value={line.rate}
+                    onChange={(e) =>
+                      setLines((prev) =>
+                        prev.map((l, i) => (i === idx ? { ...l, rate: Number(e.target.value) } : l))
+                      )
+                    }
+                  />
+                </div>
+                <div className="col-span-4 sm:col-span-1 space-y-1">
+                  <Label>GST %</Label>
+                  <Input
+                    type="number"
+                    value={line.taxRate}
+                    onChange={(e) =>
+                      setLines((prev) =>
+                        prev.map((l, i) => (i === idx ? { ...l, taxRate: Number(e.target.value) } : l))
+                      )
+                    }
+                  />
+                </div>
+                <div className="col-span-6 sm:col-span-1 text-right font-mono font-bold py-2">
+                  {formatINR(calc.recalculatedItems[idx]?.lineTotal || 0)}
+                </div>
+                <div className="col-span-2 sm:col-span-1 flex justify-end">
+                  <Button
+                    type="button"
+                    size="icon"
+                    variant="ghost"
+                    disabled={lines.length === 1}
+                    onClick={() => setLines((prev) => prev.filter((_, i) => i !== idx))}
+                  >
+                    <Trash2 className="w-4 h-4 text-destructive" />
+                  </Button>
+                </div>
+              </div>
+            ))}
+          </div>
+
+          {/* Payment & Summary */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-border">
+            <div className="space-y-3">
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <Label>Payment Mode</Label>
+                  <Select value={paymentMethod} onValueChange={setPaymentMethod}>
+                    <SelectTrigger><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="Credit">Credit (Udhar)</SelectItem>
+                      <SelectItem value="UPI">UPI</SelectItem>
+                      <SelectItem value="Bank Transfer">NEFT / RTGS</SelectItem>
+                      <SelectItem value="Cash">Cash</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+                {paymentMethod === "Credit" && (
+                  <div className="space-y-1">
+                    <Label>Advance Paid (₹)</Label>
+                    <Input
+                      type="number"
+                      min={0}
+                      value={paidAmount}
+                      onChange={(e) => setPaidAmount(Number(e.target.value))}
+                    />
+                  </div>
+                )}
+              </div>
+              <div className="space-y-1">
+                <Label>Notes / Freight Terms</Label>
+                <Input value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Doorstep freight consignment terms..." />
+              </div>
+            </div>
+
+            <div className="p-4 rounded-xl bg-muted/40 border border-border space-y-1.5 font-mono">
+              <div className="flex justify-between">
+                <span>Taxable Value</span>
+                <span>{formatINR(calc.totals.taxableTotal)}</span>
+              </div>
+              {isInterState ? (
+                <div className="flex justify-between">
+                  <span>IGST</span>
+                  <span>{formatINR(calc.totals.igstTotal)}</span>
+                </div>
+              ) : (
+                <>
+                  <div className="flex justify-between">
+                    <span>CGST</span>
+                    <span>{formatINR(calc.totals.cgstTotal)}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span>SGST</span>
+                    <span>{formatINR(calc.totals.sgstTotal)}</span>
+                  </div>
+                </>
+              )}
+              <div className="flex justify-between text-base font-black text-primary border-t border-border pt-2">
+                <span>Grand Total</span>
+                <span>{formatINR(calc.totals.grandTotal)}</span>
+              </div>
+            </div>
+          </div>
+
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" onClick={() => onOpenChange(false)}>
+              Cancel
+            </Button>
+            <Button onClick={handleSave} disabled={saving}>
+              {saving && <Loader2 className="w-4 h-4 animate-spin" />}
+              Save GST Document
+            </Button>
+          </div>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}

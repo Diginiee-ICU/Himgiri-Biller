@@ -1,0 +1,213 @@
+import { useState, useEffect } from "react";
+import { useOrganization } from "@/hooks/useOrganization";
+import {
+  useBrandingSettings,
+  useUpdateBrandingSettings,
+  useThemeSettings,
+  useUpdateThemeSettings,
+  useWatermarkSettings,
+  useUpdateWatermarkSettings,
+} from "@/hooks/useStoreSettings";
+import { COLOR_SCHEMES, STORE_METADATA } from "@/config/brand";
+import { supabase, isSupabaseConfigured } from "@/integrations/supabase/client";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Switch } from "@/components/ui/switch";
+import { toast } from "sonner";
+import { KeyRound, Palette, Stamp } from "lucide-react";
+
+export default function Settings() {
+  const { orgId, isPrimarySeller } = useOrganization();
+  const { data: branding } = useBrandingSettings(orgId);
+  const { data: theme } = useThemeSettings(orgId);
+  const { data: watermark } = useWatermarkSettings(orgId);
+
+  const updateBranding = useUpdateBrandingSettings(orgId);
+  const updateTheme = useUpdateThemeSettings(orgId);
+  const updateWatermark = useUpdateWatermarkSettings(orgId);
+
+  const [storeName, setStoreName] = useState<string>(STORE_METADATA.appName);
+  const [tagline, setTagline] = useState<string>(STORE_METADATA.motto);
+  const [wmEnabled, setWmEnabled] = useState(false);
+  const [wmText, setWmText] = useState("HIMGIRI LADDERS");
+
+  const [newKeyCode, setNewKeyCode] = useState("");
+  const [inviteKeys, setInviteKeys] = useState<any[]>([]);
+
+  useEffect(() => {
+    if (branding) {
+      setStoreName(branding.store_name);
+      setTagline(branding.tagline);
+    }
+  }, [branding]);
+
+  useEffect(() => {
+    if (watermark) {
+      setWmEnabled(watermark.enabled);
+      setWmText(watermark.text);
+    }
+  }, [watermark]);
+
+  useEffect(() => {
+    if (!isSupabaseConfigured || !isPrimarySeller) return;
+    supabase
+      .from("registration_keys")
+      .select("*")
+      .order("created_at", { ascending: false })
+      .then(({ data }) => {
+        if (data) setInviteKeys(data);
+      });
+  }, [isPrimarySeller]);
+
+  const handleSaveBranding = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await updateBranding.mutateAsync({ store_name: storeName, tagline, logo_url: branding?.logo_url });
+    toast.success("Branding settings saved");
+  };
+
+  const handleSaveWatermark = async () => {
+    await updateWatermark.mutateAsync({ enabled: wmEnabled, text: wmText, opacity: 0.06 });
+    toast.success("Watermark updated");
+  };
+
+  const handleCreateInviteKey = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newKeyCode.trim() || !orgId) return;
+    const { data, error } = await supabase
+      .from("registration_keys")
+      .insert({
+        org_id: orgId,
+        key_code: newKeyCode.trim().toUpperCase(),
+        max_uses: 25,
+        is_active: true,
+      })
+      .select("*")
+      .single();
+    if (error) {
+      toast.error(error.message);
+      return;
+    }
+    setInviteKeys((prev) => [data, ...prev]);
+    setNewKeyCode("");
+    toast.success("Partner Invite Key created");
+  };
+
+  return (
+    <div className="space-y-6 max-w-4xl">
+      <div>
+        <h1 className="text-xl font-black">Branding, Theme &amp; B2B Invite Keys</h1>
+        <p className="text-xs text-muted-foreground">
+          Customize Himgiri Ladders appearance and issue invite keys for B2B partner onboarding.
+        </p>
+      </div>
+
+      {/* Branding */}
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-sm">Store Branding</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <form onSubmit={handleSaveBranding} className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+            <div className="space-y-1">
+              <Label>App / Store Name</Label>
+              <Input value={storeName} onChange={(e) => setStoreName(e.target.value)} />
+            </div>
+            <div className="space-y-1">
+              <Label>Motto / Tagline</Label>
+              <Input value={tagline} onChange={(e) => setTagline(e.target.value)} />
+            </div>
+            <div className="sm:col-span-2">
+              <Button type="submit" size="sm">Save Branding</Button>
+            </div>
+          </form>
+        </CardContent>
+      </Card>
+
+      {/* 12-Palette Theme Switcher */}
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-sm flex items-center gap-2">
+            <Palette className="w-4 h-4 text-primary" />
+            Material Color Scheme (12 Palettes)
+          </CardTitle>
+          <CardDescription>Default: Himgiri Orange (#f97316)</CardDescription>
+        </CardHeader>
+        <CardContent className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+          {COLOR_SCHEMES.map((scheme) => {
+            const active = (theme?.color_scheme || "himgiri") === scheme.id;
+            return (
+              <button
+                key={scheme.id}
+                type="button"
+                onClick={() => updateTheme.mutate({ color_scheme: scheme.id, radius: theme?.radius ?? 0.5 })}
+                className={`flex items-center gap-2 p-2.5 rounded-xl border text-xs font-semibold transition-all ${
+                  active ? "border-primary bg-primary/10" : "border-border hover:bg-muted/40"
+                }`}
+              >
+                <span
+                  className="w-4 h-4 rounded-full shrink-0 border border-black/10"
+                  style={{ backgroundColor: scheme.hex }}
+                />
+                <span className="truncate">{scheme.label}</span>
+              </button>
+            );
+          })}
+        </CardContent>
+      </Card>
+
+      {/* Watermark */}
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-sm flex items-center gap-2">
+            <Stamp className="w-4 h-4 text-primary" />
+            Global Diagonal Watermark
+          </CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-3 text-xs">
+          <div className="flex items-center justify-between">
+            <span>Enable Security Watermark Overlay</span>
+            <Switch checked={wmEnabled} onCheckedChange={setWmEnabled} />
+          </div>
+          <div className="flex gap-2">
+            <Input value={wmText} onChange={(e) => setWmText(e.target.value)} />
+            <Button size="sm" onClick={handleSaveWatermark}>Apply</Button>
+          </div>
+        </CardContent>
+      </Card>
+
+      {/* B2B Invite Keys */}
+      {isPrimarySeller && (
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-sm flex items-center gap-2">
+              <KeyRound className="w-4 h-4 text-primary" />
+              B2B Partner Invite Keys
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-3 text-xs">
+            <form onSubmit={handleCreateInviteKey} className="flex gap-2">
+              <Input
+                value={newKeyCode}
+                onChange={(e) => setNewKeyCode(e.target.value.toUpperCase())}
+                placeholder="e.g. HIMGIRI-DEALER-2026"
+              />
+              <Button type="submit" size="sm">Create Key</Button>
+            </form>
+            <div className="space-y-2">
+              {inviteKeys.map((k) => (
+                <div key={k.id} className="p-2.5 rounded-lg border border-border flex justify-between font-mono">
+                  <span className="font-bold">{k.key_code}</span>
+                  <span className="text-muted-foreground">
+                    Used {k.uses_count}/{k.max_uses}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </CardContent>
+        </Card>
+      )}
+    </div>
+  );
+}

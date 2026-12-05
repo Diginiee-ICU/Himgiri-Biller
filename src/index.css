@@ -1,0 +1,111 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --background: 210 20% 98%;
+    --foreground: 220 13% 13%;
+    --card: 0 0% 100%;
+    --card-foreground: 220 13% 13%;
+    --surface: 0 0% 100%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 220 13% 13%;
+    --primary: 24.6 95% 53.1%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 210 40% 96.1%;
+    --secondary-foreground: 222.2 47.4% 11.2%;
+    --muted: 210 40% 96.1%;
+    --muted-foreground: 215.4 16.3% 46.9%;
+    --accent: 210 40% 96.1%;
+    --accent-foreground: 222.2 47.4% 11.2%;
+    --destructive: 0 84.2% 60.2%;
+    --destructive-foreground: 210 40% 98%;
+    --success: 142 71% 45%;
+    --success-foreground: 0 0% 100%;
+    --warning: 48 96% 89%;
+    --warning-foreground: 38 92% 50%;
+    --border: 214.3 31.8% 91.4%;
+    --input: 214.3 31.8% 91.4%;
+    --ring: 24.6 95% 53.1%;
+    --radius: 0.5rem;
+  }
+
+  .dark {
+    --background: 222.2 84% 4.9%;
+    --foreground: 210 40% 98%;
+    --card: 222.2 84% 4.9%;
+    --card-foreground: 210 40% 98%;
+    --surface: 217 33% 17%;
+    --popover: 222.2 84% 4.9%;
+    --popover-foreground: 210 40% 98%;
+    --primary: 24.6 95% 56%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 217.2 32.6% 17.5%;
+    --secondary-foreground: 210 40% 98%;
+    --muted: 217.2 32.6% 17.5%;
+    --muted-foreground: 215 20.2% 65.1%;
+    --accent: 217.2 32.6% 17.5%;
+    --accent-foreground: 210 40% 98%;
+    --destructive: 0 62.8% 30.6%;
+    --destructive-foreground: 210 40% 98%;
+    --success: 142 70% 50%;
+    --success-foreground: 0 0% 100%;
+    --border: 217.2 32.6% 17.5%;
+    --input: 217.2 32.6% 17.5%;
+    --ring: 24.6 95% 56%;
+  }
+}
+
+.theme-zinc { --primary: 240 5.9% 10%; --primary-foreground: 0 0% 98%; --ring: 240 10% 3.9%; }
+.dark .theme-zinc { --primary: 0 0% 98%; --primary-foreground: 240 5.9% 10%; --ring: 240 4.9% 83.9%; }
+.theme-slate { --primary: 215 16% 47%; --primary-foreground: 210 40% 98%; --ring: 215 16% 47%; }
+.theme-stone { --primary: 24 5% 64%; --primary-foreground: 0 0% 100%; --ring: 24 5% 64%; }
+.theme-gray { --primary: 220 9% 46%; --primary-foreground: 0 0% 100%; --ring: 220 9% 46%; }
+.theme-neutral { --primary: 0 0% 45%; --primary-foreground: 0 0% 100%; --ring: 0 0% 45%; }
+.theme-red { --primary: 0 72% 51%; --primary-foreground: 0 85.7% 97.3%; --ring: 0 72% 51%; }
+.theme-rose { --primary: 343 89% 56%; --primary-foreground: 355 100% 97%; --ring: 343 89% 56%; }
+.theme-orange,
+.theme-himgiri { --primary: 24.6 95% 53.1%; --primary-foreground: 0 0% 100%; --ring: 24.6 95% 53.1%; }
+.dark .theme-orange,
+.dark .theme-himgiri { --primary: 24.6 95% 56%; --primary-foreground: 0 0% 100%; --ring: 24.6 95% 56%; }
+.theme-green { --primary: 142 71% 45%; --primary-foreground: 355 100% 97%; --ring: 142 71% 45%; }
+.theme-blue { --primary: 221 83% 53%; --primary-foreground: 210 40% 98%; --ring: 221 83% 53%; }
+.theme-yellow { --primary: 47 95% 49%; --primary-foreground: 26 83% 14%; --ring: 47 95% 49%; }
+.theme-violet { --primary: 262 83% 58%; --primary-foreground: 210 40% 98%; --ring: 262 83% 58%; }
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+  body {
+    @apply bg-background text-foreground antialiased;
+    font-family: "Inter", "Roboto", sans-serif;
+    -webkit-tap-highlight-color: transparent;
+  }
+}
+
+.pt-safe { padding-top: env(safe-area-inset-top, 0px); }
+.pb-safe { padding-bottom: env(safe-area-inset-bottom, 0px); }
+.pl-safe { padding-left: env(safe-area-inset-left, 0px); }
+.pr-safe { padding-right: env(safe-area-inset-right, 0px); }
+
+.no-scrollbar::-webkit-scrollbar,
+.scrollbar-none::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar,
+.scrollbar-none {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+@media print {
+  body {
+    background: #ffffff !important;
+    color: #111827 !important;
+  }
+  .print\:hidden {
+    display: none !important;
+  }
+}

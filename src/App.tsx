@@ -1,0 +1,153 @@
+import { BrowserRouter, Route, Routes, Navigate } from "react-router-dom";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { Toaster } from "sonner";
+import { AuthProvider } from "@/contexts/AuthContext";
+import { OrgProvider, useOrganization } from "@/hooks/useOrganization";
+import { NetworkInvoicesProvider } from "@/hooks/useNetworkInvoices";
+import { ProtectedRoute } from "@/components/auth/ProtectedRoute";
+import { BillerShell } from "@/components/layout/BillerShell";
+import { AppPreloader } from "@/components/AppPreloader";
+import { ThemeManager } from "@/components/ui/theme-manager";
+import { Watermark } from "@/components/ui/watermark";
+
+import Auth from "@/pages/Auth";
+import Onboarding from "@/pages/Onboarding";
+import Dashboard from "@/pages/Dashboard";
+import Sales from "@/pages/Sales";
+import Purchases from "@/pages/Purchases";
+import NetworkHub from "@/pages/NetworkHub";
+import LiveOrders from "@/pages/LiveOrders";
+import Items from "@/pages/Items";
+import Parties from "@/pages/Parties";
+import CustomerLedger from "@/pages/CustomerLedger";
+import Settings from "@/pages/Settings";
+
+const queryClient = new QueryClient({
+  defaultOptions: {
+    queries: { staleTime: 30_000, retry: 1 },
+  },
+});
+
+function BrandOverlays() {
+  const { orgId } = useOrganization();
+  return (
+    <>
+      <ThemeManager orgId={orgId} />
+      <Watermark orgId={orgId} />
+    </>
+  );
+}
+
+export default function App() {
+  return (
+    <QueryClientProvider client={queryClient}>
+      <AuthProvider>
+        <OrgProvider>
+          <NetworkInvoicesProvider>
+            <BrandOverlays />
+            <Toaster position="top-right" richColors />
+            <AppPreloader>
+              <BrowserRouter>
+                <Routes>
+                  <Route path="/auth" element={<Auth />} />
+                  <Route path="/onboarding" element={<Onboarding />} />
+                  <Route
+                    path="/"
+                    element={
+                      <ProtectedRoute>
+                        <BillerShell>
+                          <Dashboard />
+                        </BillerShell>
+                      </ProtectedRoute>
+                    }
+                  />
+                  <Route
+                    path="/sales"
+                    element={
+                      <ProtectedRoute>
+                        <BillerShell>
+                          <Sales />
+                        </BillerShell>
+                      </ProtectedRoute>
+                    }
+                  />
+                  <Route
+                    path="/purchases"
+                    element={
+                      <ProtectedRoute>
+                        <BillerShell>
+                          <Purchases />
+                        </BillerShell>
+                      </ProtectedRoute>
+                    }
+                  />
+                  <Route
+                    path="/network"
+                    element={
+                      <ProtectedRoute>
+                        <BillerShell>
+                          <NetworkHub />
+                        </BillerShell>
+                      </ProtectedRoute>
+                    }
+                  />
+                  <Route
+                    path="/live-orders"
+                    element={
+                      <ProtectedRoute requirePrimarySeller>
+                        <BillerShell>
+                          <LiveOrders />
+                        </BillerShell>
+                      </ProtectedRoute>
+                    }
+                  />
+                  <Route
+                    path="/items"
+                    element={
+                      <ProtectedRoute>
+                        <BillerShell>
+                          <Items />
+                        </BillerShell>
+                      </ProtectedRoute>
+                    }
+                  />
+                  <Route
+                    path="/parties"
+                    element={
+                      <ProtectedRoute>
+                        <BillerShell>
+                          <Parties />
+                        </BillerShell>
+                      </ProtectedRoute>
+                    }
+                  />
+                  <Route
+                    path="/parties/:partyType/:partyId"
+                    element={
+                      <ProtectedRoute>
+                        <BillerShell>
+                          <CustomerLedger />
+                        </BillerShell>
+                      </ProtectedRoute>
+                    }
+                  />
+                  <Route
+                    path="/settings"
+                    element={
+                      <ProtectedRoute>
+                        <BillerShell>
+                          <Settings />
+                        </BillerShell>
+                      </ProtectedRoute>
+                    }
+                  />
+                  <Route path="*" element={<Navigate to="/" replace />} />
+                </Routes>
+              </BrowserRouter>
+            </AppPreloader>
+          </NetworkInvoicesProvider>
+        </OrgProvider>
+      </AuthProvider>
+    </QueryClientProvider>
+  );
+}
